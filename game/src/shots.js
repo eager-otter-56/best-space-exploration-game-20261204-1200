@@ -1,220 +1,204 @@
-// Staged deterministic scenes for screenshots (?shot=cover|play|event|end).
-// Each builds a fixed game state from a fixed seed so the four screenshots
-// are real renders of the game's own code, reproducible shot to shot.
+// shots.js — staged, deterministic scenes for the four screenshots
+// (?shot=cover|play|event|end). Each scene hand-places every planet's angle
+// so all nine worlds and their labels sit inside the map panel with margin,
+// writes a discovery log whose days run in order and whose events match the
+// visible planet states and HUD numbers, and parks the ship somewhere its
+// label touches nothing. The live game never uses this file.
 
-import { generateSystem, planetPos } from './world.js';
-import { createGame, addLog, showBanner } from './state.js';
-import { SHIP } from './config.js';
+import { SYSTEM } from './config.js';
+import { makeRng } from './random.js';
+import { planetPosition } from './world.js';
 
-function placeShipNear(game, planetIndex, dist) {
-  const p = game.system.planets[planetIndex];
-  const pos = planetPos(p, game.time);
-  const a = Math.atan2(pos.y, pos.x);
-  // Ship on the OUTSIDE of the planet (away from the sun), so it never
-  // sits on top of SOL in the frame.
-  game.ship.x = pos.x + Math.cos(a) * (p.radius + dist);
-  game.ship.y = pos.y + Math.sin(a) * (p.radius + dist);
-  game.ship.angle = a - Math.PI / 2;
-  game.ship.vx = -Math.sin(a) * 40;
-  game.ship.vy = Math.cos(a) * 40;
-  game.ship.flame = 0.9;
-  game.ship.thrustLevel = 0.8;
-  return p;
-}
+const DEG = Math.PI / 180;
 
-// Pick a time when the nine worlds are spread around the system, so planet
-// labels stop colliding in the frame. Deterministic: same seed, same time.
-// frameCheck (optional) scores a planet's screen position: each planet
-// landing in a bad zone (HUD band, log panel, how-to strip, off-frame)
-// costs a slice of the spread score.
-function bestSpreadTime(system, lo, hi, frameCheck) {
-  let bestT = lo;
-  let bestScore = -Infinity;
-  for (let t = lo; t <= hi; t += 20) {
-    const angles = system.planets
-      .map((p) => {
-        const a = p.angle + p.orbitSpeed * t;
-        return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      })
-      .sort((a, b) => a - b);
-    let minGap = Infinity;
-    for (let i = 0; i < angles.length; i++) {
-      let gap = angles[(i + 1) % angles.length] - angles[i];
-      if (gap < 0) gap += Math.PI * 2;
-      minGap = Math.min(minGap, gap);
-    }
-    let score = minGap;
-    if (frameCheck) {
-      let bad = 0;
-      for (const p of system.planets) {
-        const a = p.angle + p.orbitSpeed * t;
-        const wx = Math.cos(a) * p.orbit;
-        const wy = Math.sin(a) * p.orbit;
-        bad += frameCheck(wx, wy);
-      }
-      score -= 0.25 * bad;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      bestT = t;
-    }
-  }
-  return bestT;
-}
-
-// Cover camera: centred on (-40, 0) at zoom 0.56. A planet counts as badly
-// framed when its disc would sit under the HUD, the log panel, the how-to
-// strip, or off the frame entirely — and doubly so under the big title
-// block (x 30..580, y 120..470), where its label would be unreadable.
-function coverFramePenalty(wx, wy) {
-  const sx = 640 + (wx + 40) * 0.56;
-  const sy = 360 + wy * 0.56;
-  if (sx >= 30 && sx <= 580 && sy >= 120 && sy <= 470) return 2;
-  if (sx < 0 || sx > 1280 || sy < 0 || sy > 720) return 1;
-  if (sy < 95) return 1;
-  if (sx > 950) return 1;
-  if (sy > 615) return 1;
-  return 0;
-}
-
-function seedTrail(game) {
-  const s = game.ship;
-  s.trail = [];
-  for (let i = 0; i < 20; i++) {
-    s.trail.push({ x: s.x - s.vx * i * 0.03, y: s.y - s.vy * i * 0.03, t: i * 0.03 });
-  }
-}
-
-function scanPlanet(game, p) {
-  p.status = 'scanned';
-  p.traitFill = 1;
-  p.scanProgress = 1;
-  game.scannedCount++;
-}
-
-function surveyPlanet(game, p, logged) {
-  p.status = 'surveyed';
-  p.traitFill = 3;
-  p.dataLogged = logged;
-  game.surveyedCount++;
-  game.data += logged;
-}
-
-export function stageShot(shot, seed) {
-  const system = generateSystem(seed);
-  const game = createGame(system);
-  game.screen = 'play';
-  game.log = [];
-
-  if (shot === 'cover') {
-    // Title over the whole living map: sun, 9 labelled worlds, belt, gate.
-    // Worlds spread out, ship parked in open space with a trail arcing
-    // toward the sun — never on top of SOL.
-    game.screen = 'title';
-    game.time = bestSpreadTime(system, 0, 720, coverFramePenalty);
-    game.ship.x = -560;
-    game.ship.y = 380;
-    game.ship.vx = 55;
-    game.ship.vy = -30;
-    game.ship.angle = Math.atan2(-380, 560);
-    game.ship.flame = 0.85;
-    game.ship.thrustLevel = 0.8;
-    seedTrail(game);
-    addLog(game, 'SV Kestrel cleared the jump gate. Nine worlds await.');
-    return game;
-  }
-
-  if (shot === 'play') {
-    // Mid-run: in orbit of a vivid JUNGLE world, card open, log full,
-    // nav line drawn to the next world.
-    game.time = bestSpreadTime(system, 100, 600);
-    game.day = 4;
-    game.fuel = 71;
-    game.hull = 88;
-    game.probes = 4;
-    game.data = 34;
-    const jungle = system.planets.findIndex((p) => p.type === 'JUNGLE');
-    const ocean = system.planets.findIndex((p) => p.type === 'OCEAN');
-    const crystal = system.planets.findIndex((p) => p.type === 'CRYSTAL');
-    surveyPlanet(game, system.planets[ocean], 12);
-    surveyPlanet(game, system.planets[crystal], 14);
-    game.data = 26;
-    const p = placeShipNear(game, jungle, 60);
-    scanPlanet(game, p);
-    game.nearPlanet = p;
-    game.data = 34;
-    const next = planetPos(system.planets[system.planets.findIndex((q) => q.type === 'GAS')], game.time);
-    game.navTarget = { x: next.x, y: next.y, label: 'GAS GIANT — SCOOP FUEL' };
-    seedTrail(game);
-    addLog(game, 'Landed on AURELIA-3: crystal spires, +14 DATA.');
-    addLog(game, 'Probe on MERIDIAN-5: +6 DATA. Safe, clean, half the story.');
-    addLog(game, 'Scanned HALCYON-2 — JUNGLE. DATA 14, DANGER 2/5.');
-    addLog(game, 'Scooped fuel at the gas giant. Tank full again.');
-    addLog(game, 'SV Kestrel cleared the jump gate. Nine worlds await.');
-    return game;
-  }
-
-  if (shot === 'event') {
-    // LAND SURVEY result moment: banner up, particles flying, log updating.
-    game.time = bestSpreadTime(system, 100, 600);
-    game.day = 6;
-    game.fuel = 58;
-    game.hull = 76;
-    game.probes = 3;
-    const crystal = system.planets.findIndex((p) => p.type === 'CRYSTAL');
-    const ocean = system.planets.findIndex((p) => p.type === 'OCEAN');
-    surveyPlanet(game, system.planets[ocean], 12);
-    const p = placeShipNear(game, crystal, 30);
-    scanPlanet(game, p);
-    game.nearPlanet = p;
-    // Stage the landing outcome deterministically: a good landing with a
-    // crystal-spire find, as the banner shows.
-    p.status = 'surveyed';
-    p.traitFill = 3;
-    p.dataLogged = 16;
-    game.data += 16;
-    game.surveyedCount++;
-    game.data = 44;
-    showBanner(game, 'LANDED: ' + p.name, '+16 DATA · Crystal spires hum in the dark', 'good');
-    game.banner.t = 0.1;
-    for (let i = 0; i < 22; i++) {
-      const a = (i / 22) * Math.PI * 2;
-      const sp = 50 + (i % 5) * 22;
-      const pos = planetPos(p, game.time);
-      game.particles.push({
-        x: pos.x, y: pos.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-        life: 1.1, t: 0.25, color: p.color, r: 2 + (i % 3),
-      });
-    }
-    seedTrail(game);
-    addLog(game, 'Landed on ' + p.name + ': +16 DATA. Crystal spires hum in the dark.');
-    addLog(game, 'Probe on MERIDIAN-5: +6 DATA. Safe, clean, half the story.');
-    addLog(game, 'Scanned ' + p.name + ' — CRYSTAL. DATA 16, DANGER 3/5.');
-    addLog(game, 'SV Kestrel cleared the jump gate. Nine worlds await.');
-    return game;
-  }
-
-  // shot === 'end': SURVEY COMPLETE with the full catalog grid.
-  game.time = 560;
-  game.day = 9;
-  game.fuel = 22;
-  game.hull = 64;
-  game.probes = 1;
-  game.data = 0;
-  system.planets.forEach((p, i) => {
-    if (i < 7) {
-      surveyPlanet(game, p, p.data);
-    } else {
-      scanPlanet(game, p);
-    }
+function setAngles(game, degreesByOrbit) {
+  game.system.planets.forEach((planet, i) => {
+    if (degreesByOrbit[i] !== undefined) planet.angle = degreesByOrbit[i] * DEG;
   });
-  game.data = 104;
-  game.screen = 'end';
-  game.outcome = 'complete';
-  game.grade = 'STAR CARTOGRAPHER';
-  game.ship.x = system.gate.x - 120;
-  game.ship.y = system.gate.y;
-  addLog(game, 'SURVEY COMPLETE — 104 DATA logged. The Kestrel comes home.');
-  addLog(game, 'Landed on the last world: +18 DATA. Relic cache!');
-  return game;
 }
+
+function byType(game, type) {
+  return game.system.planets.find((p) => p.type === type);
+}
+
+function placeShip(game, x, y, angleDeg, trailDirDeg) {
+  const ship = game.ship;
+  ship.x = x;
+  ship.y = y;
+  ship.vx = 0;
+  ship.vy = 0;
+  ship.angle = angleDeg * DEG;
+  ship.trail = [];
+  const back = (trailDirDeg + 180) * DEG;
+  for (let i = 10; i >= 1; i--) {
+    ship.trail.push({ x: x + Math.cos(back) * i * 4, y: y + Math.sin(back) * i * 4 });
+  }
+}
+
+function shipBeside(game, planet, gap, angleDeg) {
+  const pos = planetPosition(planet);
+  placeShip(game, pos.x + planet.radius + gap, pos.y - 14, angleDeg, angleDeg);
+  game.nearPlanet = planet;
+  game.nav = null;
+}
+
+function logLine(game, day, text, kind) {
+  game.log.push({ day, text, kind });
+}
+
+// --- COVER: the whole system on show, title in its own clear zone ---------
+function stageCover(game) {
+  // Angles chosen so no disc or label enters the title zone (top-left) and
+  // every world stays inside the map panel.
+  setAngles(game, [200, 20, 160, 65, 300, 35, 190, 80, 285]);
+  game.log = [];
+  logLine(game, 1, 'SV Kestrel cleared the jump gate. Nine worlds await.', 'intro');
+  logLine(game, 1, 'Systems check: all decks green.', 'info');
+  logLine(game, 1, 'Nine worlds charted. The survey is yours to fly.', 'info');
+  // Ship mid-right, aimed at the jungle world, nav line drawn to it.
+  const target = byType(game, 'JUNGLE');
+  const tp = planetPosition(target);
+  placeShip(game, 716, 238, 118, 118);
+  game.nav = { x: tp.x, y: tp.y, planetId: target.id };
+  game.day = 1;
+}
+
+// --- PLAY: mid-run, orbiting the jungle world with its card open ----------
+function stagePlay(game) {
+  game.screen = 'play';
+  setAngles(game, [140, 170, 205, 80, 262, 200, 30, 225, 105]);
+  const jungle = byType(game, 'JUNGLE');
+  const ocean = byType(game, 'OCEAN');
+  const crystal = byType(game, 'CRYSTAL');
+  const ice = byType(game, 'ICE');
+  jungle.angle = -38 * DEG;
+
+  ocean.state = 'probed';
+  ocean.dataBanked = Math.max(1, Math.floor(ocean.dataYield / 2));
+  ocean.scooped = false;
+  crystal.state = 'landed';
+  crystal.dataBanked = crystal.dataYield;
+  ice.state = 'scanned';
+  ice.scooped = true;
+  jungle.state = 'scanned';
+  game.surveyedCount = 2;
+
+  game.data = ocean.dataBanked + crystal.dataYield;
+  game.probes = 5;
+  game.fuel = 93;
+  game.hull = 100;
+  game.elapsed = 50;
+  game.day = 5;
+
+  game.log = [];
+  logLine(game, 1, 'SV Kestrel cleared the jump gate. Nine worlds await.', 'intro');
+  logLine(game, 2, `Scanned ${ocean.name}: ${ocean.typeLabel}, yield ${ocean.dataYield} DATA, danger ${ocean.danger}/5.`, 'scan');
+  logLine(game, 2, `Probe away to ${ocean.name}: partial survey, +${ocean.dataBanked} DATA.`, 'probe');
+  logLine(game, 3, `Landed on ${crystal.name}: full survey, +${crystal.dataYield} DATA.`, 'land');
+  logLine(game, 4, `Scooped ${ice.name}: +${ice.scoopFuel} FUEL from the ice.`, 'fuel');
+  logLine(game, 5, `Scanned ${jungle.name}: ${jungle.typeLabel}, yield ${jungle.dataYield} DATA, danger ${jungle.danger}/5.`, 'scan');
+
+  shipBeside(game, jungle, 34, -30);
+  const gate = game.system.gate;
+  game.nav = { x: gate.x, y: gate.y };
+}
+
+// --- EVENT: the moment of a rough landing on the crystal world ------------
+function stageEvent(game) {
+  game.screen = 'play';
+  setAngles(game, [30, 105, 320, 140, 260, 60, 200, 100, 340]);
+  const crystal = byType(game, 'CRYSTAL');
+  const ocean = byType(game, 'OCEAN');
+  const ice = byType(game, 'ICE');
+  crystal.angle = 215 * DEG;
+
+  ocean.state = 'probed';
+  ocean.dataBanked = Math.max(1, Math.floor(ocean.dataYield / 2));
+  ice.state = 'scanned';
+  ice.scooped = true;
+  crystal.state = 'landed';
+  crystal.dataBanked = crystal.dataYield;
+  game.surveyedCount = 2;
+
+  game.data = ocean.dataBanked + crystal.dataYield;
+  game.probes = 5;
+  game.fuel = 78;
+  game.hull = 84;
+  game.elapsed = 62;
+  game.day = 6;
+
+  game.log = [];
+  logLine(game, 1, 'SV Kestrel cleared the jump gate. Nine worlds await.', 'intro');
+  logLine(game, 2, `Scanned ${ocean.name}: ${ocean.typeLabel}, yield ${ocean.dataYield} DATA, danger ${ocean.danger}/5.`, 'scan');
+  logLine(game, 3, `Probe away to ${ocean.name}: partial survey, +${ocean.dataBanked} DATA.`, 'probe');
+  logLine(game, 4, `Scooped ${ice.name}: +${ice.scoopFuel} FUEL from the ice.`, 'fuel');
+  logLine(game, 5, `Scanned ${crystal.name}: ${crystal.typeLabel}, yield ${crystal.dataYield} DATA, danger ${crystal.danger}/5.`, 'scan');
+  logLine(game, 6, `Landed on ${crystal.name}: CRYSTAL hazard! Hull -16%. +${crystal.dataYield} DATA.`, 'danger');
+
+  game.banner = { title: 'ROUGH LANDING', sub: `${crystal.name} bit back — hull -16%.  +${crystal.dataYield} DATA.`, tone: 'bad', t: 0.5, ttl: 99 };
+  game.fx = { planetId: crystal.id, pingT: 0.45 };
+
+  // Deterministic sparkles frozen mid-burst around the landed world.
+  const pos = planetPosition(crystal);
+  const fxRng = makeRng(99);
+  game.particles = [];
+  for (let i = 0; i < 16; i++) {
+    const a = fxRng.range(0, Math.PI * 2);
+    const d = fxRng.range(crystal.radius + 4, crystal.radius + 30);
+    game.particles.push({
+      x: pos.x + Math.cos(a) * d,
+      y: pos.y + Math.sin(a) * d,
+      vx: 0, vy: 0,
+      life: 0.3, maxLife: 1,
+      size: fxRng.range(1.8, 3.6),
+      color: '#ffd76d',
+    });
+  }
+  shipBeside(game, crystal, 36, -140);
+}
+
+// --- END: survey complete, the catalog grid -------------------------------
+function stageEnd(game) {
+  const landedTypes = ['JUNGLE', 'CRYSTAL', 'OCEAN', 'RUINED'];
+  const probedTypes = ['ICE', 'DESERT'];
+  const scannedTypes = ['LAVA', 'GAS'];
+  for (const type of landedTypes) {
+    const p = byType(game, type);
+    p.state = 'landed';
+    p.dataBanked = p.dataYield;
+  }
+  for (const type of probedTypes) {
+    const p = byType(game, type);
+    p.state = 'probed';
+    p.dataBanked = Math.max(1, Math.floor(p.dataYield / 2));
+  }
+  for (const type of scannedTypes) byType(game, type).state = 'scanned';
+  const ice = byType(game, 'ICE');
+  ice.scooped = true;
+
+  // Top the total up to a winning score on the ruined world's relic cache,
+  // so the per-world +DATA numbers and the totals line agree exactly.
+  let total = game.system.planets.reduce((sum, p) => sum + p.dataBanked, 0);
+  if (total < 112) byType(game, 'RUINED').dataBanked += 112 - total;
+  total = game.system.planets.reduce((sum, p) => sum + p.dataBanked, 0);
+
+  game.data = total;
+  game.surveyedCount = 6;
+  game.fuel = 37;
+  game.hull = 84;
+  game.probes = 4;
+  game.elapsed = 98;
+  game.day = 9;
+  game.screen = 'won';
+}
+
+export function stageScene(game, name) {
+  if (name === 'cover') stageCover(game);
+  else if (name === 'play') stagePlay(game);
+  else if (name === 'event') stageEvent(game);
+  else if (name === 'end') stageEnd(game);
+  else return false;
+  return true;
+}
+
+export { SYSTEM };

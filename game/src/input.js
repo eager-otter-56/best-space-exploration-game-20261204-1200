@@ -1,106 +1,84 @@
-// Keyboard + mouse input for STARLIGHT SURVEY.
-// Keys: A/D or arrows rotate, W/up thrust, S/down BRAKE, E hold to scan,
-// 1 probe, 2 land, R gate repair, P pause, M mute, Enter start/restart.
-// Mouse click sets a NAV TARGET; clicks on canvas buttons press them.
-// render.js publishes the current button rectangles here each frame.
+// input.js — keyboard and mouse for STARLIGHT SURVEY. Held keys feed the
+// physics in state.js; taps fire actions (probe / land / scoop / repair /
+// pause / start / restart); clicks first try the on-screen buttons the
+// renderer registered, and otherwise drop a nav target on the star map.
 
+import { VIEW } from './config.js';
+import { doLand, doProbe, doRepair, doScoop, startRun } from './state.js';
 import { sfx } from './sound.js';
 
-export const buttons = {
-  scan: null,
-  probe: null,
-  land: null,
-  start: null,
-  again: null,
-  repair: null,
-};
+export function createInput(canvas, game, handlers) {
+  const held = { left: false, right: false, thrust: false, brake: false, scan: false };
 
-export function createInput() {
-  return {
-    left: false,
-    right: false,
-    thrust: false,
-    brake: false,
-    scan: false,
-    // Edge-triggered actions, consumed by main.js each frame.
-    probe: false,
-    land: false,
-    repair: false,
-    pause: false,
-    start: false,
-    restart: false,
-    mute: false,
-    click: null, // {x, y} in canvas pixels, consumed by main.js
-    hover: { x: 0, y: 0 },
+  const keyMap = {
+    ArrowLeft: 'left', KeyA: 'left',
+    ArrowRight: 'right', KeyD: 'right',
+    ArrowUp: 'thrust', KeyW: 'thrust',
+    ArrowDown: 'brake', KeyS: 'brake',
+    KeyE: 'scan',
   };
-}
 
-const KEYMAP = {
-  ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right',
-  ArrowUp: 'thrust', KeyW: 'thrust',
-  ArrowDown: 'brake', KeyS: 'brake',
-  KeyE: 'scan',
-};
-
-export function bindInput(input, canvas, callbacks) {
-  const onDown = (e) => {
-    if (e.repeat) return;
-    const held = KEYMAP[e.code];
-    if (held) {
-      input[held] = true;
-      e.preventDefault();
+  window.addEventListener('keydown', (event) => {
+    const slot = keyMap[event.code];
+    if (slot) {
+      held[slot] = true;
+      event.preventDefault();
       return;
     }
-    if (e.code === 'Digit1') input.probe = true;
-    else if (e.code === 'Digit2') input.land = true;
-    else if (e.code === 'KeyR') input.repair = true;
-    else if (e.code === 'KeyP') input.pause = true;
-    else if (e.code === 'KeyM') input.mute = true;
-    else if (e.code === 'Enter' || e.code === 'Space') input.start = true;
-    else if (e.code === 'KeyN') input.restart = true;
-  };
-  const onUp = (e) => {
-    const held = KEYMAP[e.code];
-    if (held) input[held] = false;
-  };
-  window.addEventListener('keydown', onDown);
-  window.addEventListener('keyup', onUp);
-
-  canvas.addEventListener('mousemove', (e) => {
-    const r = canvas.getBoundingClientRect();
-    input.hover.x = (e.clientX - r.left) * (canvas.width / r.width);
-    input.hover.y = (e.clientY - r.top) * (canvas.height / r.height);
+    if (event.repeat) return;
+    if (event.code === 'Enter' || event.code === 'Space') {
+      if (game.screen === 'cover') { startRun(game); sfx.click(); }
+      else if (game.screen !== 'play') handlers.onRestart();
+      event.preventDefault();
+    } else if (event.code === 'Digit1') doProbe(game);
+    else if (event.code === 'Digit2') doLand(game);
+    else if (event.code === 'Digit3') doScoop(game);
+    else if (event.code === 'KeyR') doRepair(game);
+    else if (event.code === 'KeyP' && game.screen === 'play') game.paused = !game.paused;
   });
-  canvas.addEventListener('click', (e) => {
-    const r = canvas.getBoundingClientRect();
-    const x = (e.clientX - r.left) * (canvas.width / r.width);
-    const y = (e.clientY - r.top) * (canvas.height / r.height);
-    input.click = { x, y };
-    if (callbacks && callbacks.onClick) callbacks.onClick(x, y);
+
+  window.addEventListener('keyup', (event) => {
+    const slot = keyMap[event.code];
+    if (slot) {
+      held[slot] = false;
+      event.preventDefault();
+    }
   });
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  function toGameCoords(event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * VIEW.width,
+      y: ((event.clientY - rect.top) / rect.height) * VIEW.height,
+    };
+  }
+
+  canvas.addEventListener('mousedown', (event) => {
+    const { x, y } = toGameCoords(event);
+    // Buttons the renderer laid out last frame get first claim on the click.
+    for (const button of game.buttons) {
+      if (x >= button.x && x <= button.x + button.w && y >= button.y && y <= button.y + button.h) {
+        runAction(game, button.action, handlers);
+        return;
+      }
+    }
+    if (game.screen === 'cover') { startRun(game); sfx.click(); return; }
+    if (game.screen !== 'play') { handlers.onRestart(); return; }
+    if (x < VIEW.logX - 8) {
+      game.nav = { x, y };
+      sfx.click();
+    }
+  });
+
+  return held;
 }
 
-export function hitButton(rect, x, y) {
-  return rect && x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
-}
-
-export function pressButton(name) {
-  const rect = buttons[name];
-  if (!rect) return false;
-  // Button press micro-interaction: quick squash, then settle.
-  rect.pressed = 1;
-  return true;
-}
-
-export function clearEdgeActions(input) {
-  input.probe = false;
-  input.land = false;
-  input.repair = false;
-  input.pause = false;
-  input.start = false;
-  input.restart = false;
-  input.mute = false;
-  input.click = null;
+export function runAction(game, action, handlers) {
+  if (action === 'start') { startRun(game); sfx.click(); }
+  else if (action === 'restart') handlers.onRestart();
+  else if (action === 'probe') doProbe(game);
+  else if (action === 'land') doLand(game);
+  else if (action === 'scoop') doScoop(game);
+  else if (action === 'repair') doRepair(game);
+  else if (action === 'scan') { /* scanning is hold-to-charge; the button is a hint */ }
 }

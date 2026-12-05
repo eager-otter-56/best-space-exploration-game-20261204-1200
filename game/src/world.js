@@ -1,122 +1,101 @@
-// System generation for STARLIGHT SURVEY: sun, 9 typed planets on slow
-// orbits, a jump gate at the map edge, an asteroid belt, stars and nebulae.
-// Everything here is pure data from a seed — no drawing, no input.
+// world.js — generates one seeded star system: a sun, nine typed planets on
+// slow orbits, an asteroid belt and the jump gate. Pure data: positions are
+// derived from each planet's angle, which state.js advances over time.
 
-import { makeRng } from './random.js';
-import { PLANET_TYPES, TYPE_ORDER, PLANET_NAMES, BELT } from './config.js';
+import { NAME_PARTS, PLANET_TYPES, SYSTEM, TYPE_ORDER } from './config.js';
 
-const ORBIT_MIN = 185;
-const ORBIT_MAX = 985;
-const SUN_RADIUS = 72;
+// Planet disc sizes by type — the gas giant is the big one, anomaly the odd
+// small one. Sizes stay modest so neighbouring orbits never collide.
+const TYPE_SIZE = {
+  LAVA: 17, OCEAN: 19, ICE: 16, JUNGLE: 20, DESERT: 18,
+  CRYSTAL: 17, GAS: 26, RUINED: 18, ANOMALY: 14,
+};
 
-export function generateSystem(seed) {
-  const rng = makeRng(seed);
-
-  // Starfield and nebula wash: fixed per seed so the map reads the same
-  // every time a run is replayed.
-  const stars = [];
-  for (let i = 0; i < 340; i++) {
-    stars.push({
-      x: rng.range(-1150, 1150),
-      y: rng.range(-1150, 1150),
-      r: rng.range(0.5, 2.1),
-      tw: rng.range(0, Math.PI * 2),
-      warm: rng.chance(0.25),
-    });
+function buildName(rng, used) {
+  for (let tries = 0; tries < 40; tries++) {
+    const name = rng.pick(NAME_PARTS.first) + rng.pick(NAME_PARTS.second) + '-' + rng.int(1, 9);
+    if (!used.has(name)) {
+      used.add(name);
+      return name;
+    }
   }
-  const nebulae = [];
-  const nebColors = ['#274b8f', '#6d2f7a', '#1f6f6b', '#8a3b2e'];
-  for (let i = 0; i < 7; i++) {
-    nebulae.push({
-      x: rng.range(-950, 950),
-      y: rng.range(-950, 950),
-      r: rng.range(220, 420),
-      color: nebColors[i % nebColors.length],
-      alpha: rng.range(0.10, 0.2),
-    });
-  }
+  const fallback = 'KESTREL-' + rng.int(10, 99);
+  used.add(fallback);
+  return fallback;
+}
 
-  // Nine planets, one of each type, shuffled onto nine orbits.
-  const types = [...TYPE_ORDER];
-  for (let i = types.length - 1; i > 0; i--) {
-    const j = Math.floor(rng.next() * (i + 1));
-    [types[i], types[j]] = [types[j], types[i]];
-  }
-  const names = [...PLANET_NAMES];
-  for (let i = names.length - 1; i > 0; i--) {
-    const j = Math.floor(rng.next() * (i + 1));
-    [names[i], names[j]] = [names[j], names[i]];
-  }
-
-  const planets = types.map((type, i) => {
-    const def = PLANET_TYPES[type];
-    const orbit = ORBIT_MIN + ((ORBIT_MAX - ORBIT_MIN) * i) / 8 + rng.range(-14, 14);
-    const angle = rng.range(0, Math.PI * 2);
-    const data = rng.int(def.data[0], def.data[1]);
-    // Hidden traits, revealed in stages: scan shows the rows, probe fills
-    // them halfway, landing fills them fully.
-    const traits = {
-      life: type === 'JUNGLE' || type === 'OCEAN' ? rng.int(2, 3) : rng.int(0, 2),
-      ore: type === 'CRYSTAL' || type === 'LAVA' || type === 'RUINED' ? rng.int(2, 3) : rng.int(0, 2),
-      anomaly: type === 'ANOMALY' || type === 'RUINED' ? rng.int(2, 3) : rng.int(0, 1),
-    };
+export function generateSystem(rng) {
+  const types = rng.shuffle(TYPE_ORDER);
+  const usedNames = new Set();
+  const planets = types.map((typeKey, i) => {
+    const spec = PLANET_TYPES[typeKey];
     return {
-      index: i,
-      name: `${names[i]}-${i + 1}`,
-      type,
-      color: def.color,
-      dark: def.dark,
-      radius: rng.int(def.size[0], def.size[1]),
-      orbit,
-      angle,
-      orbitSpeed: (rng.range(0.008, 0.02) * (rng.chance(0.85) ? 1 : -1)),
-      data,
-      danger: def.danger,
-      traits,
-      blurb: def.blurb,
-      // Survey state, filled by state.js as the player works.
-      status: 'unscanned', // unscanned | scanned | surveyed
-      scanProgress: 0,
-      traitFill: 0, // 0 hidden, 1 scanned rows, 2 probe half, 3 landing full
-      dataLogged: 0,
+      id: i,
+      name: buildName(rng, usedNames),
+      type: typeKey,
+      typeLabel: spec.label,
+      flavour: spec.flavour,
+      orbitRadius: SYSTEM.orbitRadii[i],
+      angle: rng.range(0, Math.PI * 2),
+      orbitSpeed: rng.range(0.004, 0.011) * (i % 2 === 0 ? 1 : -1),
+      radius: TYPE_SIZE[typeKey],
+      // Surface-painting seed: the painter derives bands, caps, cracks and
+      // craters from this so a world looks the same on the map and in the
+      // end-screen catalog.
+      artSeed: rng.int(1, 999999),
+      dataYield: rng.int(spec.yieldMin, spec.yieldMax),
+      danger: rng.int(spec.dangerMin, spec.dangerMax),
+      scoopFuel: spec.scoopFuel || 0,
+      traits: {
+        life: rng.int(0, 3),
+        ore: rng.int(0, 3),
+        anomaly: rng.int(0, 3),
+      },
+      // Survey progression: unseen -> scanned -> probed | landed.
+      state: 'unseen',
+      scooped: false,
+      dataBanked: 0,
     };
   });
 
-  // The jump gate: home beacon at the map edge, opposite the first planet.
-  const gateAngle = planets[0].angle + Math.PI;
-  const gate = {
-    x: Math.cos(gateAngle) * 1080,
-    y: Math.sin(gateAngle) * 1080,
-    radius: 46,
-    angle: gateAngle,
-  };
+  // A sparse ring of belt rocks, fixed for the whole run.
+  const rocks = [];
+  const rockCount = 90;
+  for (let i = 0; i < rockCount; i++) {
+    rocks.push({
+      angle: (i / rockCount) * Math.PI * 2 + rng.range(-0.03, 0.03),
+      radius: rng.range(SYSTEM.beltInner, SYSTEM.beltOuter),
+      size: rng.range(1.2, 3.2),
+      shade: rng.range(0.35, 0.8),
+    });
+  }
 
-  // Asteroid belt: a band of rocks between two orbits.
-  const beltRocks = [];
-  for (let i = 0; i < 90; i++) {
-    const a = rng.range(0, Math.PI * 2);
-    const r = rng.range(BELT.inner, BELT.outer);
-    beltRocks.push({ x: Math.cos(a) * r, y: Math.sin(a) * r, r: rng.range(2, 7), a });
+  // Background stars, fixed per seed.
+  const stars = [];
+  for (let i = 0; i < 170; i++) {
+    stars.push({
+      x: rng.range(0, 1280),
+      y: rng.range(0, 720),
+      r: rng.range(0.5, 1.7),
+      tw: rng.range(0.3, 1),
+    });
   }
 
   return {
-    seed,
-    sun: { x: 0, y: 0, radius: SUN_RADIUS },
     planets,
-    gate,
-    beltRocks,
+    rocks,
     stars,
-    nebulae,
-    worldRadius: 1150,
+    gate: { x: SYSTEM.gateX, y: SYSTEM.gateY, radius: SYSTEM.gateRadius },
   };
 }
 
-// Current world position of a planet on its orbit.
-export function planetPos(planet, time) {
-  const a = planet.angle + planet.orbitSpeed * time;
-  return { x: Math.cos(a) * planet.orbit, y: Math.sin(a) * planet.orbit };
+export function planetPosition(planet) {
+  return {
+    x: SYSTEM.cx + Math.cos(planet.angle) * planet.orbitRadius,
+    y: SYSTEM.cy + Math.sin(planet.angle) * planet.orbitRadius,
+  };
 }
 
-export function distance(ax, ay, bx, by) {
-  return Math.hypot(ax - bx, ay - by);
+export function advanceOrbits(system, dt) {
+  for (const planet of system.planets) planet.angle += planet.orbitSpeed * dt;
 }
