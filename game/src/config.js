@@ -1,154 +1,65 @@
-// config.js — tuning constants, the playfield layout and the planet-type table
-// for STARLIGHT SURVEY. Everything the other modules need to agree on lives
-// here: canvas size, panel geometry, ship physics, resource tuning and the
-// nine world types with their colours, yields and flavour lines.
+// config.js — every tuning number and lookup table for STARLIGHT SURVEY.
+// Nothing in here runs; it only declares. Other modules import what they need.
 
-export const VIEW = {
-  width: 1280,
-  height: 720,
-  // The star map occupies the left of the screen; the log panel owns the right.
-  mapX: 16,
-  mapY: 72,
-  mapW: 920,
-  mapH: 584,
-  logX: 952,
-  logW: 312,
-  hudY: 8,
-  hudH: 52,
-  stripY: 664,
-  stripH: 48,
-};
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
+export const PLAY_W = 972;            // flight/surface area; the log takes the rest
+export const LOG_X = 980;
+export const LOG_W = VIEW_W - LOG_X;
 
-// The system is centred in the map panel. The outermost orbit plus the
-// largest planet, its state ring and its name label all fit inside the map
-// panel with margin — the staged shots rely on this guarantee.
-export const SYSTEM = {
-  cx: 476,
-  cy: 364,
-  sunRadius: 30,
-  orbitRadii: [52, 72, 92, 112, 132, 152, 172, 192, 212],
-  beltInner: 137,
-  beltOuter: 157,
-  gateX: 884,
-  gateY: 596,
-  gateRadius: 20,
-};
+// The chain of systems, in the order the jump gates link them.
+export const SYSTEM_DEFS = [
+  { name: "SOLACE REACH",  sun: "#ffd76a", glow: "rgba(255,190,80,0.30)",  yieldMul: 1.0,  dangerMul: 1.0 },
+  { name: "VERDANT DEEP",  sun: "#8ff2c0", glow: "rgba(90,230,170,0.26)",  yieldMul: 1.35, dangerMul: 1.2 },
+  { name: "EMBER WASTE",   sun: "#ff9a5c", glow: "rgba(255,110,60,0.30)",  yieldMul: 1.8,  dangerMul: 1.45 },
+];
 
-export const SHIP = {
-  thrustAccel: 150,      // px/s^2 at full thrust
-  thrustRampTime: 0.35,  // seconds for thrust to ease in
-  rotateSpeed: 3.1,      // rad/s
-  damping: 0.10,         // gentle exponential drift damping per second
-  brakeDamping: 3.4,     // strong ease-out damping while BRAKE is held
-  maxSpeedForScan: 55,   // px/s — you must be nearly parked to scan
-  orbitReach: 48,        // px beyond a planet's disc that counts as "in orbit"
-};
+// DATA banked needed to fire each system's gate. The last one is the win line.
+export const GATE_REQUIREMENTS = [40, 90, 150];
+export const WIN_DATA = GATE_REQUIREMENTS[GATE_REQUIREMENTS.length - 1];
 
-export const RULES = {
-  startFuel: 100,
-  startHull: 100,
-  startProbes: 6,
-  dataGoal: 100,
-  thrustFuelPerSec: 1.7,
-  brakeFuelPerSec: 0.7,
-  landFuelCost: 4,
-  scanSeconds: 1.2,
-  secondsPerDay: 12,
-  repairDataCost: 10,
-  repairHullGain: 25,
-  repairKitHullGain: 20,
-  beltSafeSpeed: 90,
-  beltDamagePerSec: 4,
-};
+export const START = { fuel: 100, hull: 100, probes: 5, data: 0 };
+export const FUEL_MAX = 100;
+export const HULL_MAX = 100;
 
-export const COLORS = {
-  space: '#070d24',
-  spaceDeep: '#04081a',
-  nebulaA: 'rgba(64, 44, 140, 0.20)',
-  nebulaB: 'rgba(16, 92, 110, 0.16)',
-  star: '#f4f7ff',
-  panel: 'rgba(10, 18, 42, 0.92)',
-  panelEdge: '#3d5a99',
-  panelSoft: 'rgba(16, 28, 58, 0.88)',
-  ink: '#eef3ff',
-  inkDim: '#9db1d8',
-  inkFaint: '#63779f',
-  amber: '#ffb454',
-  cyan: '#59d7ff',
-  green: '#6dffa8',
-  red: '#ff6d6d',
-  fuel: '#ffc857',
-  hull: '#6dffa8',
-  probes: '#59d7ff',
-  data: '#ff9df5',
-  sunCore: '#fff3b0',
-  sunGlow: 'rgba(255, 190, 64, 0.35)',
-  gate: '#7dfcd4',
-};
+export const SCOOP_FUEL = 18;         // one scoop per GAS / ICE world
+export const REPAIR_HULL = 25;        // gate-side repair trade
+export const REPAIR_COST = 10;        // ... paid in DATA
+export const SURFACE_SAMPLES = 6;     // data nodes scattered on every surface
 
-// One entry per world type. `base`/`shade`/`glow` drive the procedural
-// surface painter in render.js; yield and danger ranges feed world.js.
+export const DAY_SECONDS = 18;        // flight seconds that make one survey day
+
+// Planet types. colour pairs drive both the orbital portrait and the surface.
 export const PLANET_TYPES = {
-  LAVA: {
-    label: 'LAVA', base: '#8f2d1d', shade: '#5c170c', glow: '#ff7a3c',
-    yieldMin: 12, yieldMax: 18, dangerMin: 4, dangerMax: 5,
-    flavour: 'A cracked crust over a restless mantle.',
-  },
-  OCEAN: {
-    label: 'OCEAN', base: '#1d6fb8', shade: '#0f4476', glow: '#7ecbff',
-    yieldMin: 12, yieldMax: 19, dangerMin: 1, dangerMax: 2,
-    flavour: 'One endless sea, breathing under twin moons.',
-  },
-  ICE: {
-    label: 'ICE', base: '#bfe6f2', shade: '#7fb2cc', glow: '#e8fbff',
-    yieldMin: 11, yieldMax: 16, dangerMin: 2, dangerMax: 3, scoopFuel: 25,
-    flavour: 'Hydrogen ice fields, silent and bright.',
-  },
-  JUNGLE: {
-    label: 'JUNGLE', base: '#2e8f4e', shade: '#17542c', glow: '#a5ff8a',
-    yieldMin: 14, yieldMax: 21, dangerMin: 2, dangerMax: 4,
-    flavour: 'Canopy seas that hum with unseen life.',
-  },
-  DESERT: {
-    label: 'DESERT', base: '#d9a75a', shade: '#9c6f31', glow: '#ffe1a0',
-    yieldMin: 10, yieldMax: 15, dangerMin: 1, dangerMax: 3,
-    flavour: 'Dune oceans under a white, patient sun.',
-  },
-  CRYSTAL: {
-    label: 'CRYSTAL', base: '#8a6fe8', shade: '#553a9e', glow: '#d3b8ff',
-    yieldMin: 16, yieldMax: 23, dangerMin: 3, dangerMax: 4,
-    flavour: 'Spire forests that ring like struck glass.',
-  },
-  GAS: {
-    label: 'GAS GIANT', base: '#c97e4e', shade: '#8a4f27', glow: '#ffd9a8',
-    yieldMin: 9, yieldMax: 14, dangerMin: 2, dangerMax: 3, scoopFuel: 35,
-    flavour: 'Banded storms wider than whole worlds.',
-  },
-  RUINED: {
-    label: 'RUINED', base: '#8d8d96', shade: '#55555e', glow: '#cfd2dd',
-    yieldMin: 18, yieldMax: 26, dangerMin: 3, dangerMax: 5,
-    flavour: 'Craters and dead cities, older than charts.',
-  },
-  ANOMALY: {
-    label: 'ANOMALY', base: '#3fe0c5', shade: '#14705f', glow: '#b8fff2',
-    yieldMin: 22, yieldMax: 30, dangerMin: 4, dangerMax: 5,
-    flavour: 'It orbits slightly before it should.',
-  },
+  LAVA:    { label: "LAVA WORLD",    base: "#7e2413", hi: "#ff7a33", lo: "#3d0f06", sky: "#2a0d08", ground: "#571d0e" },
+  OCEAN:   { label: "OCEAN WORLD",   base: "#175d8f", hi: "#5cc8ff", lo: "#0a2c47", sky: "#0a2438", ground: "#0e3a5c" },
+  ICE:     { label: "ICE WORLD",     base: "#bfe6f2", hi: "#ffffff", lo: "#5f96ad", sky: "#16283a", ground: "#7fb2c9" },
+  JUNGLE:  { label: "JUNGLE WORLD",  base: "#1f7a3d", hi: "#69e58a", lo: "#0c3a1c", sky: "#0d2a16", ground: "#14512a" },
+  DESERT:  { label: "DESERT WORLD",  base: "#c99a4a", hi: "#f4d488", lo: "#7a551f", sky: "#2e2110", ground: "#96682c" },
+  CRYSTAL: { label: "CRYSTAL WORLD", base: "#5b2a86", hi: "#d88fff", lo: "#2a1247", sky: "#1d0f38", ground: "#3c1c63" },
+  GAS:     { label: "GAS WORLD",     base: "#b07a3f", hi: "#ffd9a0", lo: "#6e451c", sky: "#2a1c0c", ground: "#7d5226" },
+  RUINED:  { label: "RUINED WORLD",  base: "#6d6a63", hi: "#b8b2a4", lo: "#33312c", sky: "#1e1e24", ground: "#45423b" },
+  ANOMALY: { label: "ANOMALY WORLD", base: "#27304f", hi: "#ff5cd0", lo: "#101527", sky: "#140f2e", ground: "#1d2542" },
+};
+export const TYPE_KEYS = Object.keys(PLANET_TYPES);
+
+// What a surface sample actually turns out to be, per planet type. Six
+// names per type — one for each node on a surface — so the discovery log
+// can say what the rover found instead of repeating itself.
+export const SAMPLE_FINDS = {
+  LAVA:    ["MAGMA GLASS", "OBSIDIAN SHARD", "SULFUR BLOOM", "BASALT COLUMN", "VENT MINERAL CRUST", "EMBER COAL SEAM"],
+  OCEAN:   ["TIDE-POOL SPECIMEN", "PLANKTON BLOOM", "SHELL BED CLUSTER", "KELP FROND", "PEARL NODULE", "BRINE SAMPLE"],
+  ICE:     ["ICE CORE", "FROZEN ALGAE MAT", "GLACIAL BUBBLE SAMPLE", "PERMAFROST CUTTING", "BRINE POCKET", "SNOWPACK ISOTOPES"],
+  JUNGLE:  ["FOSSIL BED", "SPORE SAMPLE", "CANOPY RESIN", "ORCHID SPECIMEN", "PEAT CORE", "AMBER NODULE"],
+  DESERT:  ["DUNE GLASS", "FOSSIL BED", "METEOR FRAGMENT", "SALT CRUST", "OIL SHALE CUTTING", "PETRIFIED ROOT"],
+  CRYSTAL: ["CRYSTAL SHARD CLUSTER", "PRISM FRAGMENT", "GEODE HEART", "LATTICE BLOOM", "QUARTZ VEIN", "REFRACTION CORE"],
+  GAS:     ["GAS CONDENSATE", "AEROGEL PLUME", "STORM-CELL SAMPLE", "HYDROCARBON ICE", "PLASMA FILAMENT", "CLOUD DEW CRYSTAL"],
+  RUINED:  ["RUIN FRAGMENT", "ETCHED TABLET", "DATA SLATE", "ALLOY SHARD", "RELIC CASING", "SIGNAL COIL"],
+  ANOMALY: ["RIFT SHARD", "ECHO STONE", "PHASE CRYSTAL", "GRAVITY KNOT", "DARK GLASS", "SIGNAL GHOST"],
 };
 
-export const TYPE_ORDER = [
-  'LAVA', 'OCEAN', 'ICE', 'JUNGLE', 'DESERT', 'CRYSTAL', 'GAS', 'RUINED', 'ANOMALY',
-];
+// Name fragments, combined per system so all 27 worlds have distinct names.
+export const NAME_HEADS = ["HESPER", "FENR", "BRYN", "ESKAR", "CINDER", "IRID", "GLOAM", "DULM", "AQUAL", "VESV", "KORV", "THESEN", "TANAM", "ORPH", "MERID", "HALCY", "SOLEN", "VORP", "QUEL", "ANDR", "BELTH", "CYGN", "DORV", "ELAND", "FYR", "GALV", "HYDR"];
+export const NAME_TAILS = ["ON", "ISA", "AR", "OVA", "ATH", "IS", "ARIS", "ERE", "UNE"];
 
-export const NAME_PARTS = {
-  first: ['VES', 'KOR', 'SOL', 'MERI', 'ORPHE', 'HALCY', 'TAN', 'ZE', 'AQU', 'CRY', 'NOV', 'THES'],
-  second: ['PER', 'VAC', 'ENNE', 'IDIAN', 'EUS', 'ON', 'TAR', 'PHIR', 'AMAR', 'STAL', 'ARA', 'ION'],
-};
-
-export const GRADES = [
-  { min: 9, name: 'MASTER SURVEYOR' },
-  { min: 7, name: 'CHARTMAKER' },
-  { min: 5, name: 'PATHFINDER' },
-  { min: 3, name: 'WANDERER' },
-  { min: 0, name: 'DRIFTER' },
-];
+export const KEYS_HINT = "← → STEER · ↑ THRUST · ↓ BRAKE · ENTER SCAN · M MAP";

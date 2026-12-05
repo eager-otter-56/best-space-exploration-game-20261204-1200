@@ -1,26 +1,17 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<title>STARLIGHT SURVEY — a three-system deep-field survey game</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Starlight Survey — a nine-world space exploration game</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #04081a; }
-  body { display: flex; align-items: center; justify-content: center; }
-  #game {
-    width: min(100vw, 177.78vh);
-    height: min(56.25vw, 100vh);
-    display: block;
-    touch-action: none;
-    background: #070d24;
-  }
-  /* Read aloud, never shown: the status line screen readers announce. */
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html, body { margin: 0; padding: 0; background: #030a14; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+  canvas { width: min(100vw, 1280px); height: auto; aspect-ratio: 1280 / 720; display: block; background: #06121f; }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720" aria-label="Starlight Survey: pilot the survey ship SV Kestrel around nine planets, scan them, probe or land, scoop fuel, and bring 100 data back to the jump gate"></canvas>
-<p id="status" role="status" aria-live="polite"></p>
-<script type="module" src="./src/main.js"></script>
+<canvas id="game" width="1280" height="720"></canvas>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>

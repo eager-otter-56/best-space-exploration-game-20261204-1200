@@ -1,310 +1,322 @@
-// state.js — the whole game as data plus the rules that change it: ship
-// physics with inertia, fuel/hull/probe/data bookkeeping, scanning, the
-// probe-vs-land gamble, fuel scooping, gate repair, the discovery log and
-// the win/lose endings. No drawing and no DOM live here.
+// state.js — the whole rules core of STARLIGHT SURVEY: game state, the
+// discovery log, and every action a player (or the shot stager, or the
+// tests) can take. No DOM in here; rendering and input live elsewhere.
 
-import { GRADES, RULES, SHIP, SYSTEM } from './config.js';
-import { makeRng } from './random.js';
-import { advanceOrbits, generateSystem, planetPosition } from './world.js';
-import { sfx } from './sound.js';
+import { generateChain, generateSurface, planetPosition, terrainHeight, SYSTEM_CENTRE, BELT_INNER, BELT_OUTER } from "./world.js";
+import { START, FUEL_MAX, HULL_MAX, GATE_REQUIREMENTS, WIN_DATA, SCOOP_FUEL, REPAIR_HULL, REPAIR_COST, DAY_SECONDS } from "./config.js";
 
 export function createGame(seed) {
-  const rng = makeRng(seed);
-  const system = generateSystem(rng);
-  const game = {
+  const state = {
     seed,
-    rng,
-    system,
-    screen: 'cover', // cover | play | won | stranded | lost
-    paused: false,
-    elapsed: 0,
+    mode: "title",           // title | flight | card | surface | map | end
+    outcome: null,           // null | win | lost | stranded
+    titleSplash: true,
     day: 1,
-    fuel: RULES.startFuel,
-    hull: RULES.startHull,
-    probes: RULES.startProbes,
-    data: 0,
-    ship: {
-      x: system.gate.x - 74,
-      y: system.gate.y - 46,
-      vx: 0,
-      vy: 0,
-      angle: Math.atan2(SYSTEM.cy - (system.gate.y - 46), SYSTEM.cx - (system.gate.x - 74)),
-      thrustPower: 0,
-      braking: false,
-      trail: [],
-    },
-    nav: null, // {x, y, planetId?}
-    scanProgress: 0,
-    nearPlanet: null,
-    atGate: false,
-    banner: null,
-    particles: [],
-    fx: null, // {planetId, pingT} — landing reticle + ping, set by land()
-    shake: 0,
-    beltCooldown: 0,
+    dayClock: 0,
+    time: 0,
+    fuel: START.fuel,
+    hull: START.hull,
+    probes: START.probes,
+    data: START.data,
+    systemIndex: 0,
+    systems: generateChain(seed),
+    ship: { x: SYSTEM_CENTRE.x - 215, y: SYSTEM_CENTRE.y + 70, vx: 0, vy: 0, angle: -0.5, thrusting: false },
+    cardPlanet: null,
+    surface: null,
     log: [],
-    sounds: [],
-    buttons: [],
-    surveyedCount: 0,
+    banner: null,
+    events: [],
+    impactCd: 0,
   };
-  addLog(game, 'SV Kestrel cleared the jump gate. Nine worlds await.', 'intro');
-  return game;
+  logLine(state, "SURVEY LAUNCHED — CHART 27 WORLDS ACROSS 3 SYSTEMS, BRING " + WIN_DATA + " DATA HOME");
+  return state;
 }
 
-export function addLog(game, text, kind = 'info') {
-  game.log.push({ day: game.day, text, kind });
-  if (game.log.length > 40) game.log.shift();
+export function currentSystem(state) {
+  return state.systems[state.systemIndex];
 }
 
-export function startRun(game) {
-  if (game.screen === 'cover') {
-    game.screen = 'play';
-    addLog(game, 'Survey begun. First world on the scope.', 'info');
-  }
+export function logLine(state, text) {
+  state.log.push({ day: state.day, text });
+  if (state.log.length > 60) state.log.splice(0, state.log.length - 60);
 }
 
-export function speedOf(ship) {
-  return Math.hypot(ship.vx, ship.vy);
+export function setBanner(state, text) {
+  state.banner = { text, at: state.time };
 }
 
-export function traitReveal(planet) {
-  if (planet.state === 'scanned') return 0.34;
-  if (planet.state === 'probed') return 0.67;
-  if (planet.state === 'landed') return 1;
-  return 0;
+export function advanceDay(state) {
+  state.day += 1;
+  state.dayClock = 0;
 }
 
-export function isSurveyed(planet) {
-  return planet.state === 'probed' || planet.state === 'landed';
+export function surveyedInSystem(state, sysIdx) {
+  return state.systems[sysIdx].planets.filter((p) => p.surveyed).length;
 }
 
-export function gradeFor(surveyed) {
-  for (const grade of GRADES) if (surveyed >= grade.min) return grade.name;
-  return 'DRIFTER';
+export function totalSurveyed(state) {
+  return state.systems.reduce((n, _, i) => n + surveyedInSystem(state, i), 0);
 }
 
-function setBanner(game, title, sub, tone = 'good') {
-  game.banner = { title, sub, tone, t: 0, ttl: 2.6 };
+export function systemData(state, sysIdx) {
+  return state.systems[sysIdx].planets.reduce((n, p) => n + (p.gain || 0), 0);
 }
 
-function burst(game, x, y, color, count = 16, power = 60) {
-  for (let i = 0; i < count; i++) {
-    const a = game.rng.range(0, Math.PI * 2);
-    const v = game.rng.range(power * 0.3, power);
-    game.particles.push({
-      x, y,
-      vx: Math.cos(a) * v,
-      vy: Math.sin(a) * v,
-      life: 0,
-      maxLife: game.rng.range(0.5, 1.1),
-      size: game.rng.range(1.5, 3.4),
-      color,
-    });
-  }
+function dist(ax, ay, bx, by) {
+  return Math.hypot(ax - bx, ay - by);
 }
 
-function findNearPlanet(game) {
-  let best = null;
-  let bestDist = Infinity;
-  for (const planet of game.system.planets) {
-    const pos = planetPosition(planet);
-    const d = Math.hypot(game.ship.x - pos.x, game.ship.y - pos.y);
-    if (d < planet.radius + SHIP.orbitReach && d < bestDist) {
-      best = planet;
-      bestDist = d;
-    }
+export function nearestPlanet(state, maxDist) {
+  const sys = currentSystem(state);
+  let best = null, bestD = maxDist;
+  for (const p of sys.planets) {
+    const d = dist(state.ship.x, state.ship.y, p.x, p.y) - p.radius;
+    if (d < bestD) { bestD = d; best = p; }
   }
   return best;
 }
 
-export function doProbe(game) {
-  const planet = game.nearPlanet;
-  if (!planet || planet.state !== 'scanned' || game.probes <= 0) return;
-  game.probes -= 1;
-  const gain = Math.max(1, Math.floor(planet.dataYield / 2));
-  planet.state = 'probed';
-  planet.dataBanked = gain;
-  game.data += gain;
-  game.surveyedCount += 1;
-  const pos = planetPosition(planet);
-  burst(game, pos.x, pos.y, '#59d7ff', 12, 45);
-  addLog(game, `Probe away to ${planet.name}: partial survey, +${gain} DATA.`, 'probe');
-  setBanner(game, 'PROBE AWAY', `${planet.name}  +${gain} DATA — the safe half.`, 'info');
-  sfx.probe();
+export function gateDistance(state) {
+  const g = currentSystem(state).gate;
+  return dist(state.ship.x, state.ship.y, g.x, g.y);
 }
 
-export function doLand(game) {
-  const planet = game.nearPlanet;
-  if (!planet || planet.state !== 'scanned' || game.fuel < RULES.landFuelCost) return;
-  game.fuel -= RULES.landFuelCost;
-  planet.state = 'landed';
-  planet.dataBanked = planet.dataYield;
-  game.data += planet.dataYield;
-  game.surveyedCount += 1;
-  const pos = planetPosition(planet);
-  game.fx = { planetId: planet.id, pingT: 0 };
-  burst(game, pos.x, pos.y, '#ffd76d', 22, 75);
+// --- Survey actions ---------------------------------------------------------
 
-  // The informed gamble: danger drives both the chance and the size of a bite.
-  const biteChance = 0.18 + planet.danger * 0.11;
-  if (game.rng.chance(biteChance)) {
-    const damage = game.rng.int(4, 5 + planet.danger * 2);
-    game.hull -= damage;
-    game.shake = 0.55;
-    addLog(game, `Landed on ${planet.name}: ${planet.typeLabel} hazard! Hull -${damage}%. +${planet.dataYield} DATA.`, 'danger');
-    setBanner(game, 'ROUGH LANDING', `${planet.name} bit back — hull -${damage}%.  +${planet.dataYield} DATA.`, 'bad');
-    sfx.hurt();
-  } else if (game.rng.chance(0.3)) {
-    game.hull = Math.min(RULES.startHull, game.hull + RULES.repairKitHullGain);
-    addLog(game, `Landed on ${planet.name}: full survey +${planet.dataYield} DATA. Found a REPAIR KIT, hull +${RULES.repairKitHullGain}%.`, 'find');
-    setBanner(game, 'REPAIR KIT FOUND', `${planet.name}  +${planet.dataYield} DATA, hull patched.`, 'good');
-    sfx.land();
-  } else {
-    addLog(game, `Landed on ${planet.name}: full survey, +${planet.dataYield} DATA.`, 'land');
-    setBanner(game, 'SURVEY COMPLETE', `${planet.name}  +${planet.dataYield} DATA.`, 'good');
-    sfx.land();
-  }
-  checkEndings(game);
+export function scanPlanet(state, planet) {
+  if (planet.scanned || planet.surveyed) return false;
+  planet.scanned = true;
+  logLine(state, "SCANNED " + planet.name + " (" + planet.type + ") — YIELD " + planet.yieldData + " DATA · DANGER " + planet.danger + "%");
+  state.events.push("scan");
+  return true;
 }
 
-export function doScoop(game) {
-  const planet = game.nearPlanet;
-  if (!planet || planet.state === 'unseen' || !planet.scoopFuel || planet.scooped) return;
+export function probePlanet(state, planet) {
+  if (!planet.scanned || planet.surveyed || state.probes <= 0) return false;
+  state.probes -= 1;
+  const gain = Math.ceil(planet.yieldData / 2);
+  planet.gain = gain;
+  planet.surveyed = true;
+  state.data += gain;
+  logLine(state, "PROBE " + planet.name + " — +" + gain + " DATA (SAFE) · DATA NOW " + state.data);
+  state.events.push("probe");
+  return true;
+}
+
+export function scoopPlanet(state, planet) {
+  if (planet.scooped || (planet.type !== "GAS" && planet.type !== "ICE")) return false;
   planet.scooped = true;
-  game.fuel = Math.min(140, game.fuel + planet.scoopFuel);
-  const pos = planetPosition(planet);
-  burst(game, pos.x, pos.y, '#ffc857', 14, 40);
-  addLog(game, `Scooped ${planet.name}: +${planet.scoopFuel} FUEL from the ${planet.typeLabel.toLowerCase()}.`, 'fuel');
-  setBanner(game, 'FUEL SCOOPED', `${planet.name}  +${planet.scoopFuel} FUEL.`, 'info');
-  sfx.scoop();
+  state.fuel = Math.min(FUEL_MAX, state.fuel + SCOOP_FUEL);
+  logLine(state, "SCOOPED " + planet.name + " (" + planet.type + ") — FUEL +" + SCOOP_FUEL + " (NOW " + Math.round(state.fuel) + ")");
+  state.events.push("scoop");
+  return true;
 }
 
-export function doRepair(game) {
-  if (!game.atGate || game.data < RULES.repairDataCost || game.hull >= RULES.startHull) return;
-  game.data -= RULES.repairDataCost;
-  game.hull = Math.min(RULES.startHull, game.hull + RULES.repairHullGain);
-  addLog(game, `Gate crew patched the hull: +${RULES.repairHullGain}% for ${RULES.repairDataCost} DATA.`, 'repair');
-  setBanner(game, 'HULL PATCHED', `+${RULES.repairHullGain}% HULL  −${RULES.repairDataCost} DATA.`, 'good');
-  sfx.repair();
+// --- Surface mode -----------------------------------------------------------
+
+export function startSurface(state, planet) {
+  if (!planet.scanned || planet.surveyed || state.mode === "surface") return false;
+  const surf = generateSurface(planet);
+  state.surface = {
+    ...surf,
+    planet,
+    rover: { x: 120, y: 0, vx: 0, vy: 0, grounded: true, invuln: 0 },
+    gained: 0,
+    collected: 0,
+    camX: 0,
+  };
+  state.surface.rover.y = terrainHeight(state.surface, 120) - 14;
+  state.mode = "surface";
+  logLine(state, "LANDED ON " + planet.name + " (" + planet.type + ") — " + surf.samples.length + " SAMPLES BURIED OUT THERE");
+  state.events.push("land");
+  return true;
 }
 
-function checkEndings(game) {
-  if (game.screen !== 'play') return;
-  if (game.hull <= 0) {
-    game.hull = 0;
-    game.screen = 'lost';
-    addLog(game, 'Hull failure. The Kestrel breaks up, silent.', 'danger');
-    sfx.lose();
-  } else if (game.fuel <= 0) {
-    game.fuel = 0;
-    game.screen = 'stranded';
-    addLog(game, 'Tanks dry. The Kestrel drifts, beacon lit.', 'danger');
-    sfx.lose();
-  }
-}
+// One line per sample would read like a spreadsheet, so the log names
+// what the rover actually found (sample.find, dealt per surface) and
+// rotates its phrasing by pickup order. Every number in the line —
+// index, yield, running total — is the real one.
+const SAMPLE_PHRASES = [
+  (f, p, i, n, v, t) => "RECOVERED " + f + " ON " + p + " — SAMPLE " + i + "/" + n + " · +" + v + " DATA · DATA NOW " + t,
+  (f, p, i, n, v, t) => f + " BAGGED ON " + p + " — " + i + "/" + n + " · +" + v + " DATA · DATA NOW " + t,
+  (f, p, i, n, v, t) => f + " CUT ON " + p + " — " + i + "/" + n + " · +" + v + " DATA · DATA NOW " + t,
+  (f, p, i, n, v, t) => "SAMPLE " + i + "/" + n + ": " + f + " LOGGED FROM " + p + " · +" + v + " DATA · DATA NOW " + t,
+  (f, p, i, n, v, t) => f + " SECURED ON " + p + " — " + i + "/" + n + " · +" + v + " DATA · DATA NOW " + t,
+  (f, p, i, n, v, t) => f + " CRATED ON " + p + " — " + i + "/" + n + " · +" + v + " DATA · DATA NOW " + t,
+];
 
-export function update(game, input, dt) {
-  if (game.screen !== 'play' || game.paused) return;
-  game.elapsed += dt;
-  game.day = 1 + Math.floor(game.elapsed / RULES.secondsPerDay);
-  advanceOrbits(game.system, dt);
-
-  const ship = game.ship;
-
-  // --- flight: rotate, thrust with an ease-in ramp, brake with ease-out ---
-  if (input.left) ship.angle -= SHIP.rotateSpeed * dt;
-  if (input.right) ship.angle += SHIP.rotateSpeed * dt;
-
-  const thrusting = input.thrust && game.fuel > 0;
-  if (thrusting) {
-    ship.thrustPower = Math.min(1, ship.thrustPower + dt / SHIP.thrustRampTime);
-    const ease = ship.thrustPower * ship.thrustPower * (3 - 2 * ship.thrustPower);
-    ship.vx += Math.cos(ship.angle) * SHIP.thrustAccel * ease * dt;
-    ship.vy += Math.sin(ship.angle) * SHIP.thrustAccel * ease * dt;
-    game.fuel -= RULES.thrustFuelPerSec * dt;
+export function updateSurface(state, input, dt) {
+  const s = state.surface;
+  if (!s || state.mode !== "surface") return;
+  const r = s.rover;
+  const ACCEL = 950, MAXV = 235, GRAV = 1500, JUMP = 640;
+  if (input.left) r.vx -= ACCEL * dt;
+  if (input.right) r.vx += ACCEL * dt;
+  if (!input.left && !input.right) r.vx *= Math.pow(0.0015, dt);
+  r.vx = Math.max(-MAXV, Math.min(MAXV, r.vx));
+  r.x += r.vx * dt;
+  if (r.x < 40) { r.x = 40; r.vx = 0; }
+  if (r.x > 2560) { r.x = 2560; r.vx = 0; }
+  const ground = terrainHeight(s, r.x) - 14;
+  if (input.up && r.grounded) { r.vy = -JUMP; r.grounded = false; }
+  if (!r.grounded) {
+    r.vy += GRAV * dt;
+    r.y += r.vy * dt;
+    if (r.y >= ground) { r.y = ground; r.vy = 0; r.grounded = true; }
   } else {
-    ship.thrustPower = Math.max(0, ship.thrustPower - dt / 0.12);
+    r.y = ground;
+  }
+  if (r.invuln > 0) r.invuln -= dt;
+
+  for (const sample of s.samples) {
+    if (!sample.taken && Math.abs(r.x - sample.x) < 30 && Math.abs(r.y - (terrainHeight(s, sample.x) - 14)) < 46) {
+      sample.taken = true;
+      s.collected += 1;
+      s.gained += sample.value;
+      s.planet.gain = (s.planet.gain || 0) + sample.value;
+      state.data += sample.value;
+      logLine(state, SAMPLE_PHRASES[(s.collected - 1) % SAMPLE_PHRASES.length](sample.find, s.planet.name, s.collected, s.samples.length, sample.value, state.data));
+      state.events.push("collect");
+    }
+  }
+  for (const hz of s.hazards) {
+    if (!hz.hitDone && r.invuln <= 0 && Math.abs(r.x - hz.x) < 32 && r.grounded) {
+      hz.hitDone = true;
+      r.invuln = 1.2;
+      r.vx = (r.x < hz.x ? -1 : 1) * 190;
+      state.hull -= s.hazardDamage;
+      logLine(state, "HAZARD ON " + s.planet.name + " — HULL −" + s.hazardDamage + " (NOW " + Math.max(0, Math.round(state.hull)) + ")");
+      state.events.push("hazard");
+      if (state.hull <= 0) {
+        state.hull = 0;
+        state.outcome = "lost";
+        state.mode = "end";
+        logLine(state, "ROVER WRECKED ON " + s.planet.name + " — SHIP LOST");
+      }
+    }
+  }
+  s.camX = Math.max(0, Math.min(2600 - 940, r.x - 420));
+}
+
+export function takeOff(state) {
+  const s = state.surface;
+  if (!s || state.mode !== "surface") return false;
+  const planet = s.planet;
+  planet.surveyed = true;
+  logLine(state, "TOOK OFF FROM " + planet.name + " — " + s.collected + "/" + s.samples.length + " SAMPLES, +" + s.gained + " DATA BANKED");
+  state.events.push("takeoff");
+  state.surface = null;
+  state.mode = "flight";
+  state.ship.x = planet.x + planet.radius + 30;
+  state.ship.y = planet.y;
+  state.ship.vx = 40; state.ship.vy = -18;
+  return true;
+}
+
+// --- Gate -------------------------------------------------------------------
+
+export function repairAtGate(state) {
+  if (state.data < REPAIR_COST || state.hull >= HULL_MAX) return false;
+  state.data -= REPAIR_COST;
+  state.hull = Math.min(HULL_MAX, state.hull + REPAIR_HULL);
+  logLine(state, "GATE REPAIR — HULL +" + REPAIR_HULL + " FOR −" + REPAIR_COST + " DATA");
+  state.events.push("repair");
+  return true;
+}
+
+// Returns { ok } or { ok:false, need } when the DATA requirement is not met.
+export function tryJump(state) {
+  const need = GATE_REQUIREMENTS[state.systemIndex];
+  if (state.data < need) {
+    setBanner(state, "GATE LOCKED — NEED " + (need - state.data) + " MORE DATA");
+    return { ok: false, need };
+  }
+  if (state.systemIndex === state.systems.length - 1) {
+    state.outcome = "win";
+    state.mode = "end";
+    logLine(state, "FINAL GATE CLEARED — " + state.data + " DATA BROUGHT HOME");
+    state.events.push("win");
+    return { ok: true };
+  }
+  const from = currentSystem(state).name;
+  state.systemIndex += 1;
+  advanceDay(state);
+  state.ship.x = SYSTEM_CENTRE.x - 215;
+  state.ship.y = SYSTEM_CENTRE.y + 70;
+  state.ship.vx = 0; state.ship.vy = 0;
+  logLine(state, "JUMPED " + from + " → " + currentSystem(state).name + " (SYSTEM " + (state.systemIndex + 1) + "/3)");
+  state.events.push("jump");
+  return { ok: true };
+}
+
+// --- Flight -----------------------------------------------------------------
+
+export function stepFlight(state, input, dt) {
+  if (state.mode !== "flight" && state.mode !== "title" && state.mode !== "card" && state.mode !== "map") return;
+  state.time += dt;
+  state.dayClock += dt;
+  while (state.dayClock >= DAY_SECONDS) { state.day += 1; state.dayClock -= DAY_SECONDS; }
+  if (state.impactCd > 0) state.impactCd -= dt;
+
+  const sys = currentSystem(state);
+  for (const p of sys.planets) {
+    const pos = planetPosition(p, state.time);
+    p.x = pos.x; p.y = pos.y;
   }
 
-  ship.braking = Boolean(input.brake);
-  if (ship.braking && game.fuel > 0) {
-    const damp = Math.exp(-SHIP.brakeDamping * dt);
-    ship.vx *= damp;
-    ship.vy *= damp;
-    game.fuel -= RULES.brakeFuelPerSec * dt;
-    if (speedOf(ship) < 2) { ship.vx = 0; ship.vy = 0; }
+  const ship = state.ship;
+  if (state.mode === "flight") {
+    const ROT = 2.6, THRUST = 150;
+    if (input.left) ship.angle -= ROT * dt;
+    if (input.right) ship.angle += ROT * dt;
+    ship.thrusting = !!(input.up && state.fuel > 0);
+    if (ship.thrusting) {
+      ship.vx += Math.cos(ship.angle) * THRUST * dt;
+      ship.vy += Math.sin(ship.angle) * THRUST * dt;
+      state.fuel = Math.max(0, state.fuel - 5.5 * dt);
+    }
+    if (input.down) { ship.vx *= Math.pow(0.12, dt); ship.vy *= Math.pow(0.12, dt); }
   } else {
-    const damp = Math.exp(-SHIP.damping * dt);
-    ship.vx *= damp;
-    ship.vy *= damp;
+    ship.thrusting = false;
   }
-
   ship.x += ship.vx * dt;
   ship.y += ship.vy * dt;
-  ship.x = Math.max(20, Math.min(1244, ship.x));
-  ship.y = Math.max(70, Math.min(700, ship.y));
+  ship.x = Math.max(18, Math.min(954, ship.x));
+  ship.y = Math.max(66, Math.min(702, ship.y));
 
-  // Motion trail for the renderer's fading ribbon.
-  ship.trail.push({ x: ship.x, y: ship.y });
-  if (ship.trail.length > 26) ship.trail.shift();
+  const speed = Math.hypot(ship.vx, ship.vy);
+  const sunD = dist(ship.x, ship.y, SYSTEM_CENTRE.x, SYSTEM_CENTRE.y);
+  if (sunD < 88) state.hull -= 7 * dt;
+  if (sunD > BELT_INNER && sunD < BELT_OUTER && speed > 130) state.hull -= 5 * dt;
 
-  // --- context: nearest planet and the gate ---
-  game.nearPlanet = findNearPlanet(game);
-  const gate = game.system.gate;
-  game.atGate = Math.hypot(ship.x - gate.x, ship.y - gate.y) < gate.radius + 30;
-
-  // --- scanning: hold E near an unseen world, slow and close ---
-  const planet = game.nearPlanet;
-  if (planet && planet.state === 'unseen' && input.scan && speedOf(ship) < SHIP.maxSpeedForScan) {
-    game.scanProgress += dt / RULES.scanSeconds;
-    if (game.scanProgress >= 1) {
-      planet.state = 'scanned';
-      game.scanProgress = 0;
-      addLog(game, `Scanned ${planet.name}: ${planet.typeLabel}, yield ${planet.dataYield} DATA, danger ${planet.danger}/5.`, 'scan');
-      setBanner(game, 'SCAN COMPLETE', `${planet.name} — ${planet.typeLabel}. Probe it safe, or land for all of it.`, 'info');
-      sfx.scanDone();
-    }
-  } else {
-    game.scanProgress = Math.max(0, game.scanProgress - dt * 2);
-  }
-
-  // --- asteroid belt: fast crossings rattle the hull, slow ones are safe ---
-  game.beltCooldown = Math.max(0, game.beltCooldown - dt);
-  const distSun = Math.hypot(ship.x - SYSTEM.cx, ship.y - SYSTEM.cy);
-  if (distSun > SYSTEM.beltInner - 4 && distSun < SYSTEM.beltOuter + 4 && speedOf(ship) > RULES.beltSafeSpeed) {
-    game.hull -= RULES.beltDamagePerSec * dt;
-    game.shake = Math.max(game.shake, 0.18);
-    if (game.beltCooldown === 0) {
-      addLog(game, 'Asteroid belt crossed too fast — hull rattled.', 'danger');
-      game.beltCooldown = 4;
+  for (const p of sys.planets) {
+    const d = dist(ship.x, ship.y, p.x, p.y);
+    if (d < p.radius + 9) {
+      const nx = (ship.x - p.x) / (d || 1), ny = (ship.y - p.y) / (d || 1);
+      ship.x = p.x + nx * (p.radius + 9);
+      ship.y = p.y + ny * (p.radius + 9);
+      if (speed > 170 && state.impactCd <= 0) {
+        state.hull -= 3;
+        state.impactCd = 0.8;
+        logLine(state, "HULL SCRAPE ON " + p.name + " — HULL −3");
+      }
+      ship.vx *= 0.4; ship.vy *= 0.4;
     }
   }
 
-  // --- particles, banner, landing fx, shake decay ---
-  for (const p of game.particles) {
-    p.life += dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vx *= 0.98;
-    p.vy *= 0.98;
-  }
-  game.particles = game.particles.filter((p) => p.life < p.maxLife);
-  if (game.banner) {
-    game.banner.t += dt;
-    if (game.banner.t > game.banner.ttl) game.banner = null;
-  }
-  if (game.fx) {
-    game.fx.pingT += dt / 1.4;
-    if (game.fx.pingT > 1) game.fx = null;
-  }
-  game.shake = Math.max(0, game.shake - dt);
-
-  // --- the gate is the way home ---
-  if (game.atGate && game.data >= RULES.dataGoal) {
-    game.screen = 'won';
-    addLog(game, `Jump gate reached with ${game.data} DATA. The survey is complete.`, 'find');
-    sfx.win();
+  if (state.hull <= 0) {
+    state.hull = 0;
+    state.outcome = "lost";
+    state.mode = "end";
+    logLine(state, "HULL GONE — SHIP LOST IN " + sys.name);
     return;
   }
-  checkEndings(game);
+  if (state.fuel <= 0 && speed < 5) {
+    const rescue = sys.planets.some((p) => (p.type === "GAS" || p.type === "ICE") && !p.scooped && dist(ship.x, ship.y, p.x, p.y) - p.radius < 110);
+    if (!rescue) {
+      state.outcome = "stranded";
+      state.mode = "end";
+      logLine(state, "TANKS DRY, NO SCOOP IN REACH — STRANDED IN " + sys.name);
+    }
+  }
 }
