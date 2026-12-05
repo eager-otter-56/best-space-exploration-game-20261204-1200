@@ -1,49 +1,35 @@
-# Starlight Survey — a nine-world space exploration game
+[![make.fun competition](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/c/best-space-exploration-game-20261204-1200)
+[![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/eager-otter-56/best-space-exploration-game-20261204-1200/rank.svg)](https://make.fun/c/best-space-exploration-game-20261204-1200)
+[![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/eager-otter-56/best-space-exploration-game-20261204-1200/reward.svg)](https://make.fun/c/best-space-exploration-game-20261204-1200)
 
-[![Competition](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
-[![Rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/eager-otter-56/best-space-exploration-game-20261204-1200/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
-[![Reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/eager-otter-56/best-space-exploration-game-20261204-1200/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
+# STARLIGHT SURVEY
 
-An original space exploration game for the make.fun bounty
-[Make the best space exploration game](https://make.fun/bounty/best-space-exploration-game-20261204-1200).
-
-**Nine worlds. One tank of fuel. Log everything.**
-
-Pilot the survey ship **SV Kestrel** — a real inertia ship: it drifts,
-ramps up its thrust, and needs its retro-brakes to stop. One seeded star
-system holds nine worlds (lava, ocean, ice, jungle, desert, crystal, a gas
-giant, a ruined world and an anomaly), each with its own procedurally
-painted surface, traits, data yield and danger rating. Fly into a world's
-orbit ring, slow down and **scan** it (scanning is free), then make the
-call: **probe** it for the safe half of its data, or **land** for all of
-it — hazards, repair kits and all. Scoop fuel from gas giants and ice
-worlds, cross the asteroid belt *slowly*, patch your hull at the jump
-gate, and bring **100 DATA** home. Every scan, landing, scoop and mishap
-lands in the discovery log, and every ending — triumph, stranded or lost —
-closes with the catalog of what you found.
+A deep-field survey game in three star systems. Pilot the survey ship **SV Kestrel** with real inertia through the chained systems **Solace Reach → Verdant Deep → Ember Waste** — 27 worlds in all, nine of every kind: lava, ocean, ice, jungle, desert, crystal, gas, ruined and anomaly. Scan a world for free, then choose: **PROBE** it safely from orbit for half its data, or **LAND** and drive a rover across its surface yourself, hunting the six glowing data samples buried in terrain that bites back. Scoop fuel from gas and ice worlds, trade data for hull repairs at the jump gates, and mind the gates' price of admission — 40 DATA to leave Solace Reach, 90 to leave Verdant Deep, and **150 DATA banked to clear the final gate and win**. Every flight, landing and sample goes into the discovery log; the star map charts the whole chain and your route through it.
 
 ## How to play
 
-Open `game/index.html` from any static file server in desktop Chrome
-(`node serve.ts` serves it on http://localhost:8080). No install, no network.
+Serve the game folder with any static server — `node serve.ts` from this repository does it — and open it in a desktop browser. It plays entirely offline from its own files.
 
-- **W / ↑** thrust · **S / ↓** brake · **A/D / ←/→** steer · **P** pause
-- **Click** the map to set a nav target (distance + fuel estimate shown)
-- **Hold E** in a planet's ring, slow, to scan
-- **1** probe · **2** land · **3** scoop fuel · **R** patch hull at the gate
-- Bank **100 DATA** and fly into the jump gate to win. Empty tanks leave
-  you **stranded**; a broken hull leaves you **lost**.
+| Key | Action |
+| --- | --- |
+| ← / → or A / D | Steer the ship · drive the rover |
+| ↑ or W | Thrust · hop (on the surface) |
+| ↓ or S | Brake |
+| ENTER | Begin · scan the world you are beside · take off is T |
+| P | Probe the scanned world (safe, half data, −1 probe) |
+| L | Land and explore the surface |
+| F | Scoop fuel at a GAS or ICE world |
+| R | Repair at the jump gate (+25 HULL for −10 DATA) |
+| M | Star map — the three-system chain and your route |
+| T | Take off from a surface (unfound samples are lost) |
+| ESC | Close the scan card / star map |
 
-## Hand in
+The scan card's buttons can also be clicked. Watch the four readouts — **FUEL / HULL / PROBES / DATA** — and the log on the right: everything the survey does is written there, day by day.
 
-```bash
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-```
+## Layout
 
-Copies `game/` and `screenshots/` to the output directory and writes
-`dossier.json` with the vendored make.fun library. Node 22, standard
-library only.
-
-## License
-
-MIT
+- `main.ts` — the hand-in program: stages `game/` + `screenshots/` and writes `dossier.json`
+- `game/` — the playable game, plain static files, no build step
+- `game/src/` — one job per file: `config` (tuning), `random` (seeded RNG), `world` (system + surface generation), `state` (rules and actions), `render` (all drawing), `input`, `sound`, `shots` (the staged screenshots), `main` (boot and loop)
+- `screenshots/` — four real renders of one continuous playthrough
+- `tests/` — headless logic tests (`node tests/logic.test.mjs`)
